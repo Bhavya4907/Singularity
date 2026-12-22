@@ -1,0 +1,18 @@
+{
+  "dataset_id": "week0_nifty500_v1",
+  "source_url": "https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv",
+  "retrieved_date": "2026-12-18",
+  "universe_count": 500,
+  "sector_count": 20,
+  "sample_size": 50,
+  "random_seed": 42,
+  "apportionment_method": "largest_remainder_hamilton",
+  "raw_files": [
+    "data/raw/ind_nifty500list.csv",
+    "data/raw/SUNPHARMA_raw.csv"
+  ],
+  "processed_files": [
+    "data/processed/selected_50.csv",
+    "data/processed/sector_breakdown.csv"
+  ]
+}

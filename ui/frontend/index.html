@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Singularity · Genesis 2.0 Backtester UI</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">S</div>
+        <div>
+          <div class="brand-kicker">GENESIS 2.0 · FINTECH TRACK</div>
+          <h1>SINGULARITY <span class="brand-sub">Build the market. Then beat it.</span></h1>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="start-pill" title="Command to start the refactored Singularity UI server">
+          <span class="dot"></span>
+          <code>python -m ui.backend.app</code>
+        </div>
+        <nav class="tabs" role="tablist" aria-label="Singularity sections">
+          <button class="tab-btn active" data-tab="backtest" role="tab" aria-selected="true">Week 1 · Backtester</button>
+          <button class="tab-btn" data-tab="validation" role="tab" aria-selected="false">Validation · A–E</button>
+          <button class="tab-btn" data-tab="universe" role="tab" aria-selected="false">Week 0 · NIFTY 500</button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- TAB 1: BACKTESTER -->
+      <section id="tab-backtest" class="tab-panel active">
+        <div class="grid-layout">
+          <aside class="panel controls-panel">
+            <div class="panel-header">
+              <h2>Backtest Setup</h2>
+              <span class="badge">Arbitrary Horizon</span>
+            </div>
+
+            <div class="field-group">
+              <label for="dataset-select">Dataset Preset</label>
+              <select id="dataset-select">
+                <option value="sunpharma">SUNPHARMA (5 Days · Dec 7–11, 2026)</option>
+                <option value="sunpharma_raw">SUNPHARMA Raw (12 Days · Dec 1–16, 2026)</option>
+                <option value="practice">Practice Lab (5 Days · Jan 5–9, 2026)</option>
+                <option value="custom">Custom CSV (Edit Below)</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label for="csv-input">Price Input (<code>date,open,close</code>)</label>
+              <textarea id="csv-input" rows="7" spellcheck="false"></textarea>
+            </div>
+
+            <div class="field-row">
+              <div class="field-group">
+                <label for="engine-select">Execution Engine</label>
+                <select id="engine-select">
+                  <option value="both">Both (Python + C++17 Parity)</option>
+                  <option value="python">Python 3.14 (backtest.py)</option>
+                  <option value="cpp">C++17 (backtest.exe)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="rule-mode">Strategy Rule</label>
+                <select id="rule-mode">
+                  <option value="rule_a">Rule A (Fixed Days)</option>
+                  <option value="rule_b">Rule B (SMA Threshold)</option>
+                  <option value="momentum">Momentum (Lookback)</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="rule-a-controls">
+              <div class="field-row">
+                <div class="field-group">
+                  <label for="starting-cash">Starting Cash (₹)</label>
+                  <input id="starting-cash" type="number" step="0.01" value="10000" />
+                </div>
+                <div class="field-group">
+                  <label for="shares-input">Shares</label>
+                  <input id="shares-input" type="number" min="1" step="1" value="4" />
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field-group">
+                  <label for="buy-day">Buy Day</label>
+                  <input id="buy-day" type="number" min="1" value="1" />
+                </div>
+                <div class="field-group">
+                  <label for="sell-day">Sell Day</label>
+                  <input id="sell-day" type="number" min="1" value="4" />
+                </div>
+              </div>
+            </div>
+
+            <div id="rule-b-controls" class="hidden">
+              <div class="field-row">
+                <div class="field-group">
+                  <label for="b-starting-cash">Starting Cash (₹)</label>
+                  <input id="b-starting-cash" type="number" step="0.01" value="10000" />
+                </div>
+                <div class="field-group">
+                  <label for="b-target-shares">Target Shares</label>
+                  <input id="b-target-shares" type="number" min="1" step="1" value="5" />
+                </div>
+              </div>
+              <div class="field-row">
+                <div class="field-group">
+                  <label for="b-window">Window / Lookback (days)</label>
+                  <input id="b-window" type="number" min="1" step="1" value="3" />
+                </div>
+                <div class="field-group">
+                  <label for="b-threshold">Momentum Threshold (%)</label>
+                  <input id="b-threshold" type="number" step="0.1" value="0.0" />
+                </div>
+              </div>
+              <p class="hint">Causal signals are evaluated at day t close and traded at day t+1 open (no look-ahead).</p>
+            </div>
+
+            <div class="field-row">
+              <div class="field-group">
+                <label for="fee-rate">Fee Rate (0.001 = 0.1%)</label>
+                <input id="fee-rate" type="number" step="0.0005" min="0" value="0.001" />
+              </div>
+              <div class="field-group">
+                <label for="slippage-bps">Slippage (bps)</label>
+                <input id="slippage-bps" type="number" step="1" min="0" value="0" />
+              </div>
+            </div>
+
+            <div class="actions">
+              <button id="run-backtest-btn" class="btn-primary">Run Backtest</button>
+              <button id="download-actual-btn" class="btn-secondary">Download actual.txt</button>
+            </div>
+          </aside>
+
+          <div class="results-column">
+            <div id="backtest-alert" class="alert hidden"></div>
+
+            <div class="status-strip" id="verification-badges"></div>
+
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <span class="kpi-label">Final Equity</span>
+                <strong id="kpi-equity" class="kpi-value">—</strong>
+                <span id="kpi-equity-sub" class="kpi-sub">Formula check pending</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Account Return</span>
+                <strong id="kpi-return" class="kpi-value">—</strong>
+                <span id="kpi-stock-return" class="kpi-sub">Stock: —</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Total Fees Paid</span>
+                <strong id="kpi-fees" class="kpi-value">—</strong>
+                <span class="kpi-sub">0.1% per buy &amp; sell</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Max Drawdown</span>
+                <strong id="kpi-drawdown" class="kpi-value">—</strong>
+                <span id="kpi-drawdown-sub" class="kpi-sub">Peak-to-trough</span>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Account Equity Curve</h2>
+                <span class="muted">Start Cash + 5 Daily Closes</span>
+              </div>
+              <div id="equity-chart-container" class="chart-container"></div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Daily Accounting Ledger</h2>
+                <span class="muted">date · trade · shares · fee · cash · equity · returns</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th class="num">Open</th>
+                      <th class="num">Close</th>
+                      <th class="num">Trade</th>
+                      <th class="num">Shares</th>
+                      <th class="num">Fee</th>
+                      <th class="num">Cash</th>
+                      <th class="num">Equity</th>
+                      <th class="num">Simple %</th>
+                      <th class="num">Log %</th>
+                      <th>Signal / Order</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ledger-body"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="panel summary-panel">
+              <div class="panel-header">
+                <h2>Three-Line Report &amp; Raw Output</h2>
+              </div>
+              <ul id="three-line-summary" class="summary-list"></ul>
+              <pre id="raw-output-box" class="code-box"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: VALIDATION -->
+      <section id="tab-validation" class="tab-panel">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Adversarial Validation Suite (Guide 01 · Section 7 + Bug E &amp; Negative Cash)</h2>
+              <p class="muted">Executes live subprocess checks against both <code>backtest.py</code> and compiled <code>backtest.exe</code>.</p>
+            </div>
+            <div class="actions-inline">
+              <span id="validation-overall-badge" class="badge">Not Run</span>
+              <button id="run-validation-btn" class="btn-primary">Run All Validation Tests</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Test</th>
+                  <th>Scenario</th>
+                  <th>Expected Outcome</th>
+                  <th>Python 3.14 Output</th>
+                  <th>C++17 Output</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="validation-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: WEEK 0 UNIVERSE -->
+      <section id="tab-universe" class="tab-panel">
+        <div class="panel controls-bar">
+          <div class="controls-bar-left">
+            <div class="field-group inline">
+              <label for="universe-seed">Random Seed</label>
+              <input id="universe-seed" type="number" value="42" />
+            </div>
+            <div class="field-group inline">
+              <label for="universe-size">Sample Size</label>
+              <input id="universe-size" type="number" min="1" max="500" value="50" />
+            </div>
+            <button id="run-sample-btn" class="btn-primary">Run Stratified Sample</button>
+          </div>
+          <div class="controls-bar-right">
+            <span id="universe-meta" class="muted">Source: ind_nifty500list.csv (500 companies) · Largest Remainder Apportionment</span>
+          </div>
+        </div>
+
+        <div class="universe-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Sector Proportionality (20 Sectors)</h2>
+              <span class="badge">Universe % vs Sample %</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Industry</th>
+                    <th class="num">Total</th>
+                    <th class="num">Univ %</th>
+                    <th class="num">Quota</th>
+                    <th class="num">Picked</th>
+                    <th class="num">Sample %</th>
+                    <th>Proportion</th>
+                  </tr>
+                </thead>
+                <tbody id="sector-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Selected Companies</h2>
+              <input id="universe-filter" type="search" placeholder="Filter symbol, company, or sector..." />
+            </div>
+            <div class="table-wrap scroll-tall">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th class="num">#</th>
+                    <th>Symbol</th>
+                    <th>Company</th>
+                    <th>Industry</th>
+                    <th>ISIN</th>
+                  </tr>
+                </thead>
+                <tbody id="selected-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

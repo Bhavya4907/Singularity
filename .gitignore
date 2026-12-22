@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.exe
+*.out
+*.o
+*.obj
+build/
+.pytest_cache/
+dist/
+*.egg-info/
+.venv/
+venv/
+reports/figures/*.png
+reports/metrics/*.json
+data/processed/*.parquet
