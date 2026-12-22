@@ -8,6 +8,8 @@ from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
+
 from research.backtester.models import Bar
 
 
@@ -209,3 +211,70 @@ def split_chronological(
         test[sym] = [b for b in bars if b.parsed_date > val_cutoff]
 
     return build, choose, test
+
+
+def load_parquet_bars(
+    parquet_path: Path,
+    default_symbol: str = "ASSET",
+) -> dict[str, list[Bar]]:
+    """Load validated OHLCV bars from a cleaned Parquet dataset into Bar objects."""
+    if not parquet_path.is_file():
+        raise FileNotFoundError(f"Missing Parquet file: {parquet_path}")
+
+    df = pd.read_parquet(parquet_path, engine="pyarrow")
+    if df.empty:
+        raise ValueError("Parquet file contains no rows")
+
+    cols = {str(c).strip().lower(): c for c in df.columns}
+    if "date" not in cols or "open" not in cols or "close" not in cols:
+        raise ValueError(f"Parquet missing required columns: {list(df.columns)}")
+
+    bars_by_symbol: dict[str, list[Bar]] = defaultdict(list)
+    seen_dates: dict[str, set[date]] = defaultdict(set)
+    prev_dates: dict[str, date] = {}
+
+    for _, row in df.iterrows():
+        day_str = str(row[cols["date"]]).strip()
+        parsed = parse_iso_date(day_str)
+        symbol = str(row[cols["ticker"]]).strip() if "ticker" in cols else default_symbol
+        open_p = parse_positive_price(str(row[cols["open"]]), day_str)
+        close_p = parse_positive_price(str(row[cols["close"]]), day_str)
+        high_p = (
+            parse_positive_price(str(row[cols["high"]]), day_str)
+            if "high" in cols
+            else max(open_p, close_p)
+        )
+        low_p = (
+            parse_positive_price(str(row[cols["low"]]), day_str)
+            if "low" in cols
+            else min(open_p, close_p)
+        )
+        volume = (
+            parse_optional_volume(str(row[cols["volume"]]), day_str)
+            if "volume" in cols
+            else None
+        )
+
+        if parsed in seen_dates[symbol]:
+            raise ValueError(f"Duplicate date detected: {day_str}")
+        if symbol in prev_dates and parsed <= prev_dates[symbol]:
+            raise ValueError(
+                f"Dates must be strictly oldest-first: {day_str} follows {prev_dates[symbol].isoformat()}"
+            )
+
+        seen_dates[symbol].add(parsed)
+        prev_dates[symbol] = parsed
+        bars_by_symbol[symbol].append(
+            Bar(
+                date_str=day_str,
+                parsed_date=parsed,
+                symbol=symbol,
+                open_price=open_p,
+                high_price=high_p,
+                low_price=low_p,
+                close_price=close_p,
+                volume=volume,
+            )
+        )
+
+    return dict(bars_by_symbol)

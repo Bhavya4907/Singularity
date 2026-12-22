@@ -4,6 +4,10 @@ const state = {
   selectedCompanies: [],
   validationLoaded: false,
   universeLoaded: false,
+  catalogLoaded: false,
+  analyticsLoaded: false,
+  orderbookLoaded: false,
+  obPresets: {},
 };
 
 const els = {
@@ -50,6 +54,45 @@ const els = {
   selectedBody: document.getElementById("selected-body"),
   universeFilter: document.getElementById("universe-filter"),
   universeMeta: document.getElementById("universe-meta"),
+  anDataset: document.getElementById("an-dataset"),
+  anStrategy: document.getElementById("an-strategy"),
+  anCash: document.getElementById("an-cash"),
+  anShares: document.getElementById("an-shares"),
+  anWindow: document.getElementById("an-window"),
+  anSlippage: document.getElementById("an-slippage"),
+  anSeed: document.getElementById("an-seed"),
+  anNboot: document.getElementById("an-nboot"),
+  anBlock: document.getElementById("an-block"),
+  runAnalyticsBtn: document.getElementById("run-analytics-btn"),
+  anAlert: document.getElementById("an-alert"),
+  anAnnRet: document.getElementById("an-ann-ret"),
+  anTotRet: document.getElementById("an-tot-ret"),
+  anSharpe: document.getElementById("an-sharpe"),
+  anSharpeCi: document.getElementById("an-sharpe-ci"),
+  anVol: document.getElementById("an-vol"),
+  anTurnover: document.getElementById("an-turnover"),
+  anWinrate: document.getElementById("an-winrate"),
+  anCosts: document.getElementById("an-costs"),
+  anExpBadge: document.getElementById("an-exp-badge"),
+  anFigureBox: document.getElementById("an-figure-box"),
+  anNote: document.getElementById("an-note"),
+  experimentsBody: document.getElementById("experiments-body"),
+  refreshCatalogBtn: document.getElementById("refresh-catalog-btn"),
+  catalogBody: document.getElementById("catalog-body"),
+  obPreset: document.getElementById("ob-preset"),
+  obOrders: document.getElementById("ob-orders"),
+  runObBtn: document.getElementById("run-ob-btn"),
+  obAlert: document.getElementById("ob-alert"),
+  obBadges: document.getElementById("ob-badges"),
+  obTop: document.getElementById("ob-top"),
+  obSpread: document.getElementById("ob-spread"),
+  obShares: document.getElementById("ob-shares"),
+  obFills: document.getElementById("ob-fills"),
+  obMoney: document.getElementById("ob-money"),
+  obAvg: document.getElementById("ob-avg"),
+  obOpenCount: document.getElementById("ob-open-count"),
+  obDepthBody: document.getElementById("ob-depth-body"),
+  obOutputBox: document.getElementById("ob-output-box"),
 };
 
 function fmtCurrency(val) {
@@ -85,6 +128,15 @@ function switchTab(tabName) {
   }
   if (tabName === "universe" && !state.universeLoaded) {
     runUniverseSample();
+  }
+  if (tabName === "data" && !state.catalogLoaded) {
+    loadCatalog();
+  }
+  if (tabName === "analytics" && !state.analyticsLoaded) {
+    initAnalyticsTab();
+  }
+  if (tabName === "orderbook" && !state.orderbookLoaded) {
+    initOrderBookTab();
   }
 }
 
@@ -450,8 +502,220 @@ async function init() {
   els.runValidationBtn.addEventListener("click", runValidation);
   els.runSampleBtn.addEventListener("click", runUniverseSample);
   els.universeFilter.addEventListener("input", (e) => renderSelectedCompanies(e.target.value));
+  els.runAnalyticsBtn.addEventListener("click", runAnalyticsExperiment);
+  els.runObBtn.addEventListener("click", runOrderBook);
+  els.obPreset.addEventListener("change", () => {
+    const key = els.obPreset.value;
+    if (key !== "custom" && state.obPresets[key]) {
+      els.obOrders.value = state.obPresets[key].orders.trim();
+      runOrderBook();
+    }
+  });
+  els.obOrders.addEventListener("input", () => {
+    els.obPreset.value = "custom";
+  });
+  els.refreshCatalogBtn.addEventListener("click", async () => {
+    await fetch("/api/data/refresh", { method: "POST" });
+    await loadCatalog();
+  });
 
   await runBacktest();
+}
+
+async function loadCatalog() {
+  const resp = await fetch("/api/data/catalog");
+  const data = await resp.json();
+  state.catalogLoaded = true;
+
+  els.anDataset.innerHTML = data.datasets
+    .map(
+      (d) => `<option value="${escapeHtml(d.dataset_id)}">${escapeHtml(d.dataset_id)} (v${d.version} · ${escapeHtml(d.symbols.join(","))})</option>`
+    )
+    .join("");
+
+  els.catalogBody.innerHTML = data.datasets
+    .map((d) => {
+      const missingMap = d.quality_report?.missing_weekdays_by_symbol || {};
+      const missingCount = Object.values(missingMap).reduce((acc, arr) => acc + arr.length, 0);
+      return `
+        <tr>
+          <td><code>${escapeHtml(d.dataset_id)}</code></td>
+          <td class="num">v${d.version}</td>
+          <td>${escapeHtml(d.symbols.join(", "))}</td>
+          <td><code>${escapeHtml(d.start_date)} .. ${escapeHtml(d.end_date)}</code></td>
+          <td class="num">${d.row_count}</td>
+          <td><span class="badge ${missingCount === 0 ? "pass" : "accent"}">${missingCount === 0 ? "0 gaps" : `${missingCount} weekday gap(s)`}</span></td>
+          <td><code>${escapeHtml(d.parquet_path)}</code></td>
+          <td><code>${escapeHtml(d.sha256.slice(0, 12))}…</code></td>
+          <td class="muted">${escapeHtml(d.retrieved_at_utc)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function loadExperiments() {
+  const resp = await fetch("/api/experiments");
+  const data = await resp.json();
+  els.experimentsBody.innerHTML = data.experiments
+    .map((e) => {
+      const ci = e.sharpe_ci;
+      const ciText = ci ? `${ci.point_estimate.toFixed(2)} [${ci.lower_bound.toFixed(2)}, ${ci.upper_bound.toFixed(2)}]` : "—";
+      const totalCost = (e.metrics.total_fees || 0) + (e.metrics.total_slippage || 0);
+      return `
+        <tr>
+          <td><code>${escapeHtml(e.experiment_id)}</code></td>
+          <td><code>${escapeHtml(e.dataset_id)} v${e.dataset_version}</code></td>
+          <td>${escapeHtml(e.strategy_name)}</td>
+          <td class="num">${fmtCurrency(e.metrics.final_equity)}</td>
+          <td class="num">${ciText}</td>
+          <td class="num neg">-${Number(e.metrics.max_drawdown_pct).toFixed(2)}%</td>
+          <td class="num">${fmtCurrency(totalCost)}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+async function runAnalyticsExperiment() {
+  els.anAlert.classList.add("hidden");
+  els.runAnalyticsBtn.disabled = true;
+  els.runAnalyticsBtn.textContent = "Computing...";
+  try {
+    const resp = await fetch("/api/analytics/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dataset_id: els.anDataset.value || "sunpharma_dec2026",
+        strategy: els.anStrategy.value,
+        starting_cash: Number(els.anCash.value),
+        target_shares: Number(els.anShares.value),
+        window: Number(els.anWindow.value),
+        slippage_bps: Number(els.anSlippage.value),
+        seed: Number(els.anSeed.value),
+        n_bootstrap: Number(els.anNboot.value),
+        block_size: Number(els.anBlock.value),
+        log_experiment: true,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      els.anAlert.textContent = data.detail || "Experiment failed";
+      els.anAlert.classList.remove("hidden");
+      return;
+    }
+
+    const m = data.metrics;
+    const ci = data.sharpe_ci;
+    els.anAnnRet.textContent = fmtSigned(m.annualized_return_pct, "%");
+    els.anAnnRet.className = `kpi-value ${m.annualized_return_pct >= 0 ? "pos" : "neg"}`;
+    els.anTotRet.textContent = `Total: ${fmtSigned(m.total_return_pct, "%")} · Final ${fmtCurrency(m.final_equity)}`;
+
+    els.anSharpe.textContent = ci.point_estimate.toFixed(2);
+    els.anSharpeCi.textContent = `95% CI: [${ci.lower_bound.toFixed(2)}, ${ci.upper_bound.toFixed(2)}]`;
+    els.anVol.textContent = `${m.annualized_volatility_pct.toFixed(2)}%`;
+    els.anTurnover.textContent = `Turnover: ${m.turnover.toFixed(2)}x`;
+    els.anWinrate.textContent = `${m.win_rate_pct.toFixed(1)}% (${m.num_trades} fills)`;
+    els.anCosts.textContent = `Fees ${fmtCurrency(m.total_fees)} + Slip ${fmtCurrency(m.total_slippage)}`;
+
+    els.anExpBadge.textContent = data.experiment_id || "Logged";
+    els.anExpBadge.className = "badge pass";
+    els.anNote.textContent = ci.note || `Circular block bootstrap (n=${ci.n_observations}, block=${ci.block_size}, draws=${ci.n_bootstrap}, seed=${ci.seed}).`;
+    els.anFigureBox.innerHTML = `<img src="${escapeHtml(data.figure_url)}?t=${Date.now()}" alt="Singularity Tear Sheet" />`;
+
+    await loadExperiments();
+  } finally {
+    els.runAnalyticsBtn.disabled = false;
+    els.runAnalyticsBtn.textContent = "Run & Log Experiment";
+  }
+}
+
+async function initAnalyticsTab() {
+  state.analyticsLoaded = true;
+  if (!state.catalogLoaded) {
+    await loadCatalog();
+  }
+  await loadExperiments();
+  await runAnalyticsExperiment();
+}
+
+async function initOrderBookTab() {
+  state.orderbookLoaded = true;
+  const resp = await fetch("/api/orderbook/presets");
+  const data = await resp.json();
+  state.obPresets = data.presets;
+  els.obPreset.innerHTML =
+    Object.entries(data.presets)
+      .map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(v.label)}</option>`)
+      .join("") + `<option value="custom">Custom Orders</option>`;
+  els.obPreset.value = "main";
+  els.obOrders.value = data.presets.main.orders.trim();
+  await runOrderBook();
+}
+
+async function runOrderBook() {
+  els.obAlert.classList.add("hidden");
+  els.runObBtn.disabled = true;
+  els.runObBtn.textContent = "Matching...";
+  try {
+    const presetKey = els.obPreset.value === "custom" ? null : els.obPreset.value;
+    const resp = await fetch("/api/orderbook/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        orders_text: els.obOrders.value,
+        preset_id: presetKey,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      els.obAlert.textContent = data.detail || "Order book error";
+      els.obAlert.classList.remove("hidden");
+      return;
+    }
+
+    const badges = [];
+    badges.push(
+      data.parity_verified
+        ? `<span class="badge pass">Python &amp; C++17: 0-Diff Parity</span>`
+        : `<span class="badge fail">Parity Mismatch</span>`
+    );
+    if (data.matches_expected === true) {
+      badges.push(`<span class="badge pass">Matches expected.txt</span>`);
+    } else if (data.matches_expected === false) {
+      badges.push(`<span class="badge fail">Differs from expected.txt</span>`);
+    }
+    els.obBadges.innerHTML = badges.join("");
+
+    const s = data.snapshot;
+    const t = data.totals;
+    els.obTop.textContent = `${s.best_bid ?? "—"} / ${s.best_ask ?? "—"}`;
+    els.obSpread.textContent =
+      s.spread !== null ? `Spread: ₹${s.spread} · Mid: ₹${s.mid_price.toFixed(1)}` : "One or both sides empty";
+    els.obShares.textContent = String(t.shares_traded);
+    els.obFills.textContent = `${t.fill_count} fill(s)`;
+    els.obMoney.textContent = `₹${t.money_traded.toLocaleString("en-IN")}`;
+    els.obAvg.textContent = t.avg_price !== null ? `Avg: ₹${t.avg_price.toFixed(2)}/sh` : "No fills";
+    els.obOpenCount.textContent = String(s.open_orders.length);
+
+    const depthRows = [];
+    for (const lvl of [...s.asks].reverse()) {
+      depthRows.push(
+        `<tr><td class="neg">ASK</td><td class="num">${lvl.price_ticks}</td><td class="num">${lvl.total_qty}</td><td class="num">${lvl.order_count}</td></tr>`
+      );
+    }
+    for (const lvl of s.bids) {
+      depthRows.push(
+        `<tr><td class="pos">BID</td><td class="num">${lvl.price_ticks}</td><td class="num">${lvl.total_qty}</td><td class="num">${lvl.order_count}</td></tr>`
+      );
+    }
+    els.obDepthBody.innerHTML =
+      depthRows.join("") || `<tr><td colspan="4" class="muted">Book is empty</td></tr>`;
+    els.obOutputBox.textContent = data.lines.join("\n");
+  } finally {
+    els.runObBtn.disabled = false;
+    els.runObBtn.textContent = "Run Matching Engine";
+  }
 }
 
 init();

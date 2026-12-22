@@ -13,3 +13,5 @@ venv/
 reports/figures/*.png
 reports/metrics/*.json
 data/processed/*.parquet
+data/metadata/*.db
+data/metadata/*_meta.json

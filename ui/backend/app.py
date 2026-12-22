@@ -14,13 +14,23 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from exchange.cpp_runner import run_cpp_guide02
+from exchange.python_book import run_guide02_lines
 from research.backtester.cpp_runner import run_cpp_week1
-from research.backtester.data_handler import load_csv_bars
+from research.backtester.data_handler import load_csv_bars, load_parquet_bars
 from research.backtester.engine import BacktestEngine
 from research.backtester.execution import ExecutionConfig
 from research.backtester.validation_suite import run_week1_validation_suite
 from research.backtester.week1_compat import format_week1_lines
+from research.data_pipeline.storage import DatasetCatalog
 from research.data_pipeline.universe import load_constituents, stratified_sample
+from research.experiments.run_pipeline import bootstrap_default_datasets
+from research.experiments.tracker import ExperimentTracker
+from research.performance.plots import save_backtest_charts
+from research.statistics.bootstrap import (
+    circular_block_bootstrap_sharpe,
+    daily_returns_from_result,
+)
 from research.strategies.fixed_day import FixedDayStrategy
 from research.strategies.momentum import MomentumStrategy
 from research.strategies.sma_crossover import SmaThresholdStrategy
@@ -30,8 +40,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = REPO_ROOT / "data"
 FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures"
 FRONTEND_DIR = REPO_ROOT / "ui" / "frontend"
+FIGURES_DIR = REPO_ROOT / "reports" / "figures"
 
-app = FastAPI(title="Singularity · Genesis 2.0 Workbench", version="0.2.0")
+app = FastAPI(title="Singularity · Genesis 2.0 Workbench", version="0.3.0")
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
 
 
@@ -55,11 +66,37 @@ class BacktestRequest(BaseModel):
     threshold_pct: float = 0.0
 
 
+class AnalyticsRequest(BaseModel):
+    """Input payload for running a Phase 2 cataloged dataset experiment with Sharpe CI."""
+
+    dataset_id: str = "sunpharma_dec2026"
+    strategy: str = Field(default="sma", pattern="^(fixed_day|sma|momentum)$")
+    starting_cash: float = 15000.0
+    target_shares: int = 5
+    window: int = 3
+    threshold_pct: float = 0.0
+    buy_day: int = 2
+    sell_day: int = 10
+    fee_rate: float = 0.001
+    slippage_bps: float = 2.0
+    n_bootstrap: int = Field(default=1000, ge=100, le=5000)
+    block_size: int = Field(default=3, ge=1, le=60)
+    seed: int = 42
+    log_experiment: bool = True
+
+
 class SampleRequest(BaseModel):
     """Input payload for running NIFTY 500 stratified sampling."""
 
     seed: int = 42
     sample_size: int = Field(default=50, ge=1, le=500)
+
+
+class OrderBookRequest(BaseModel):
+    """Input payload for running the Guide 02 Limit Order Book matching engine."""
+
+    orders_text: str
+    preset_id: str | None = None
 
 
 def _read_text(path: Path) -> str:
@@ -82,10 +119,29 @@ def _resolve_dataset_csv(req: BacktestRequest, tmp_path: Path) -> Path:
     return custom_path
 
 
+def _ensure_catalog() -> DatasetCatalog:
+    catalog = DatasetCatalog(REPO_ROOT)
+    if not catalog.list_datasets():
+        bootstrap_default_datasets(REPO_ROOT)
+    return catalog
+
+
 @app.get("/")
 def serve_home() -> FileResponse:
     """Serve the frontend SPA."""
     return FileResponse(FRONTEND_DIR / "index.html")
+
+
+@app.get("/api/figures/{filename}")
+def serve_figure(filename: str) -> FileResponse:
+    """Serve generated Matplotlib tear-sheet PNGs safely."""
+    safe_name = Path(filename).name
+    if not safe_name.endswith(".png"):
+        raise HTTPException(status_code=400, detail="Only PNG figures are served")
+    target = (FIGURES_DIR / safe_name).resolve()
+    if not target.is_file() or target.parent != FIGURES_DIR.resolve():
+        raise HTTPException(status_code=404, detail="Figure not found")
+    return FileResponse(target, media_type="image/png")
 
 
 @app.get("/api/datasets")
@@ -127,6 +183,42 @@ def list_datasets() -> dict[str, Any]:
                 },
             },
         }
+    }
+
+
+@app.get("/api/data/catalog")
+def get_data_catalog() -> dict[str, Any]:
+    """Return all versioned Parquet/CSV datasets and quality reports."""
+    catalog = _ensure_catalog()
+    items = catalog.list_datasets()
+    return {
+        "datasets": [
+            {
+                "dataset_id": d.dataset_id,
+                "version": d.version,
+                "symbols": d.symbols,
+                "source": d.source,
+                "retrieved_at_utc": d.retrieved_at_utc,
+                "start_date": d.start_date,
+                "end_date": d.end_date,
+                "row_count": d.row_count,
+                "parquet_path": d.parquet_path,
+                "csv_path": d.csv_path,
+                "sha256": d.sha256,
+                "quality_report": d.quality_report,
+            }
+            for d in items
+        ]
+    }
+
+
+@app.post("/api/data/refresh")
+def refresh_data_catalog() -> dict[str, Any]:
+    """Re-run validation & Parquet registration across raw datasets."""
+    records = bootstrap_default_datasets(REPO_ROOT)
+    return {
+        "registered_count": len(records),
+        "dataset_ids": [f"{r.dataset_id}_v{r.version}" for r in records],
     }
 
 
@@ -180,7 +272,6 @@ def execute_backtest(req: BacktestRequest) -> dict[str, Any]:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        # C++ Week 1 reference binary only applies to 5-day 3-column Fixed-Day runs with 0 slippage.
         can_run_cpp = (
             req.rule_mode == "rule_a"
             and len(bars) == 5
@@ -256,6 +347,112 @@ def execute_backtest(req: BacktestRequest) -> dict[str, Any]:
         }
 
 
+@app.post("/api/analytics/run")
+def run_analytics_experiment(req: AnalyticsRequest) -> dict[str, Any]:
+    """Run a strategy on a cataloged Parquet dataset, compute Sharpe CI, plot, and log."""
+    catalog = _ensure_catalog()
+    try:
+        ds = catalog.get_dataset(req.dataset_id)
+        bars_by_sym = load_parquet_bars(REPO_ROOT / ds.parquet_path)
+    except (KeyError, FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    symbols = sorted(bars_by_sym.keys())
+    try:
+        if req.strategy == "fixed_day":
+            strategy = FixedDayStrategy(
+                symbol=symbols[0],
+                buy_day=req.buy_day,
+                sell_day=req.sell_day,
+                shares=req.target_shares,
+            )
+        elif req.strategy == "sma":
+            strategy = SmaThresholdStrategy(
+                symbols=symbols,
+                window=req.window,
+                target_shares=req.target_shares,
+            )
+        else:
+            strategy = MomentumStrategy(
+                symbols=symbols,
+                lookback=req.window,
+                threshold_pct=req.threshold_pct,
+                target_shares=req.target_shares,
+            )
+
+        exec_cfg = ExecutionConfig(
+            fee_rate=req.fee_rate,
+            slippage_bps=req.slippage_bps,
+        )
+        result = BacktestEngine(exec_cfg).run(bars_by_sym, strategy, initial_cash=req.starting_cash)
+        rets = daily_returns_from_result(result)
+        ci, samples = circular_block_bootstrap_sharpe(
+            rets,
+            n_bootstrap=req.n_bootstrap,
+            block_size=req.block_size,
+            confidence_level=0.95,
+            seed=req.seed,
+            return_samples=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    prefix = f"{ds.dataset_id}_v{ds.version}_{strategy.name}_s{req.seed}"
+    figs = save_backtest_charts(result, FIGURES_DIR, prefix=prefix, sharpe_samples=samples, sharpe_ci=ci)
+    figure_url = f"/api/figures/{figs[0].name}"
+
+    experiment_id = None
+    if req.log_experiment:
+        tracker = ExperimentTracker(REPO_ROOT)
+        exp = tracker.log_experiment(
+            dataset_id=ds.dataset_id,
+            dataset_version=ds.version,
+            result=result,
+            sharpe_ci=ci,
+            figure_paths=figs,
+            notes="Logged via Singularity Analytics UI",
+        )
+        experiment_id = exp.experiment_id
+
+    return {
+        "experiment_id": experiment_id,
+        "dataset_id": ds.dataset_id,
+        "dataset_version": ds.version,
+        "symbols": symbols,
+        "date_range": f"{result.dates[0]}..{result.dates[-1]}",
+        "strategy": strategy.name,
+        "metrics": result.metrics,
+        "sharpe_ci": ci.to_dict(),
+        "figure_url": figure_url,
+    }
+
+
+@app.get("/api/experiments")
+def list_experiments() -> dict[str, Any]:
+    """Return logged reproducible experiments from SQLite."""
+    tracker = ExperimentTracker(REPO_ROOT)
+    items = tracker.list_experiments(limit=30)
+    return {
+        "experiments": [
+            {
+                "experiment_id": e.experiment_id,
+                "created_at_utc": e.created_at_utc,
+                "dataset_id": e.dataset_id,
+                "dataset_version": e.dataset_version,
+                "symbols": e.symbols,
+                "date_range": e.date_range,
+                "strategy_name": e.strategy_name,
+                "strategy_config": e.strategy_config,
+                "execution_config": e.execution_config,
+                "metrics": e.metrics,
+                "sharpe_ci": e.sharpe_ci,
+                "figure_paths": e.figure_paths,
+            }
+            for e in items
+        ]
+    }
+
+
 @app.post("/api/validate")
 def run_validation_endpoint() -> dict[str, Any]:
     """Execute the reusable Week 1 Python + C++ validation suite."""
@@ -310,6 +507,81 @@ def get_sunpharma_raw() -> dict[str, Any]:
     with raw_path.open("r", encoding="utf-8-sig", newline="") as handle:
         rows = list(csv.DictReader(handle))
     return {"ticker": "SUNPHARMA", "rows": rows}
+
+
+@app.get("/api/orderbook/presets")
+def list_orderbook_presets() -> dict[str, Any]:
+    """Return Guide 02 main and test-folder scenarios."""
+    g2_dir = FIXTURES_DIR / "guide02"
+    presets: dict[str, dict[str, str]] = {
+        "main": {
+            "label": "Main 10 Events (Guide 02)",
+            "orders": _read_text(g2_dir / "orders.txt"),
+            "expected": _read_text(g2_dir / "expected.txt"),
+        }
+    }
+    for sub in ("fifo", "levels", "sweep", "cancel", "empty", "no_cross", "my_test"):
+        sub_dir = g2_dir / "tests" / sub
+        if (sub_dir / "orders.txt").is_file() and (sub_dir / "expected.txt").is_file():
+            presets[sub] = {
+                "label": f"tests/{sub}",
+                "orders": _read_text(sub_dir / "orders.txt"),
+                "expected": _read_text(sub_dir / "expected.txt"),
+            }
+    return {"presets": presets}
+
+
+@app.post("/api/orderbook/run")
+def execute_orderbook(req: OrderBookRequest) -> dict[str, Any]:
+    """Run Guide 02 order events across both Python and C++17 Limit Order Books."""
+    if not req.orders_text.strip():
+        raise HTTPException(status_code=400, detail="Order input cannot be empty")
+
+    raw_lines = req.orders_text.splitlines()
+    try:
+        py_lines, snapshot = run_guide02_lines(raw_lines)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        orders_path = Path(tmpdir) / "orders.txt"
+        orders_path.write_text(req.orders_text, encoding="utf-8")
+        cpp_rc, cpp_lines, cpp_err = run_cpp_guide02(orders_path)
+
+    if cpp_rc != 0:
+        raise HTTPException(status_code=400, detail=cpp_err or "C++ OrderBook failed")
+
+    fill_count = 0
+    shares_traded = 0
+    money_traded = 0
+    for line in py_lines:
+        parts = line.split()
+        if parts[0] == "FILL":
+            fill_count += 1
+            price = int(parts[3])
+            qty = int(parts[4])
+            shares_traded += qty
+            money_traded += price * qty
+
+    matches_expected: bool | None = None
+    if req.preset_id:
+        presets = list_orderbook_presets()["presets"]
+        if req.preset_id in presets:
+            exp_lines = [l.strip() for l in presets[req.preset_id]["expected"].splitlines() if l.strip()]
+            matches_expected = py_lines == exp_lines and cpp_lines == exp_lines
+
+    return {
+        "parity_verified": py_lines == cpp_lines,
+        "matches_expected": matches_expected,
+        "lines": py_lines,
+        "snapshot": snapshot,
+        "totals": {
+            "fill_count": fill_count,
+            "shares_traded": shares_traded,
+            "money_traded": money_traded,
+            "avg_price": round(money_traded / shares_traded, 2) if shares_traded > 0 else None,
+        },
+    }
 
 
 if __name__ == "__main__":

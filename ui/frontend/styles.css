@@ -517,6 +517,22 @@ tr.highlight-row td {
   background: var(--accent-soft);
 }
 
+.figure-box {
+  min-height: 160px;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.figure-box img {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
 @media (max-width: 1024px) {
   .grid-layout,
   .universe-grid {

@@ -23,7 +23,10 @@
           <code>python -m ui.backend.app</code>
         </div>
         <nav class="tabs" role="tablist" aria-label="Singularity sections">
-          <button class="tab-btn active" data-tab="backtest" role="tab" aria-selected="true">Week 1 · Backtester</button>
+          <button class="tab-btn active" data-tab="backtest" role="tab" aria-selected="true">Strategy Lab &amp; Backtester</button>
+          <button class="tab-btn" data-tab="orderbook" role="tab" aria-selected="false">Order Book · Guide 02</button>
+          <button class="tab-btn" data-tab="analytics" role="tab" aria-selected="false">Analytics &amp; Experiments</button>
+          <button class="tab-btn" data-tab="data" role="tab" aria-selected="false">Data Management</button>
           <button class="tab-btn" data-tab="validation" role="tab" aria-selected="false">Validation · A–E</button>
           <button class="tab-btn" data-tab="universe" role="tab" aria-selected="false">Week 0 · NIFTY 500</button>
         </nav>
@@ -212,7 +215,234 @@
         </div>
       </section>
 
-      <!-- TAB 2: VALIDATION -->
+      <!-- TAB 2: ORDER BOOK VISUALIZER -->
+      <section id="tab-orderbook" class="tab-panel">
+        <div class="grid-layout">
+          <aside class="panel controls-panel">
+            <div class="panel-header">
+              <h2>Order Book Controls</h2>
+              <span class="badge accent">C++17 + Python</span>
+            </div>
+            <div class="field-group">
+              <label for="ob-preset">Guide 02 Scenario Preset</label>
+              <select id="ob-preset"></select>
+            </div>
+            <div class="field-group">
+              <label for="ob-orders">Orders Stream (<code>L|M id B|S price qty</code> / <code>X id</code>)</label>
+              <textarea id="ob-orders" rows="11" spellcheck="false"></textarea>
+            </div>
+            <button id="run-ob-btn" class="btn-primary">Run Matching Engine</button>
+            <p class="hint">Executes price-time priority matching with integer ticks and O(1) ID cancellation across both Python and C++17 engines.</p>
+          </aside>
+
+          <div class="results-column">
+            <div id="ob-alert" class="alert hidden"></div>
+            <div class="status-strip" id="ob-badges"></div>
+
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <span class="kpi-label">Best Bid / Best Ask</span>
+                <strong id="ob-top" class="kpi-value">—</strong>
+                <span id="ob-spread" class="kpi-sub">Spread / Mid: —</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Shares Traded</span>
+                <strong id="ob-shares" class="kpi-value">—</strong>
+                <span id="ob-fills" class="kpi-sub">Fills: —</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Money Traded</span>
+                <strong id="ob-money" class="kpi-value">—</strong>
+                <span id="ob-avg" class="kpi-sub">Avg Price: —</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Open Resting Orders</span>
+                <strong id="ob-open-count" class="kpi-value">—</strong>
+                <span class="kpi-sub">Remaining at end</span>
+              </div>
+            </div>
+
+            <div class="universe-grid">
+              <div class="panel">
+                <div class="panel-header">
+                  <h2>Book Depth (Bids vs Asks)</h2>
+                </div>
+                <div class="table-wrap">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Side</th>
+                        <th class="num">Price</th>
+                        <th class="num">Depth Qty</th>
+                        <th class="num">Orders</th>
+                      </tr>
+                    </thead>
+                    <tbody id="ob-depth-body"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="panel">
+                <div class="panel-header">
+                  <h2>Event Log (<code>REST / FILL / CANCEL / EXPIRE / OPEN</code>)</h2>
+                </div>
+                <pre id="ob-output-box" class="code-box"></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: PERFORMANCE ANALYTICS & EXPERIMENTS -->
+      <section id="tab-analytics" class="tab-panel">
+        <div class="grid-layout">
+          <aside class="panel controls-panel">
+            <div class="panel-header">
+              <h2>Experiment Runner</h2>
+              <span class="badge accent">Block Bootstrap</span>
+            </div>
+            <div class="field-group">
+              <label for="an-dataset">Cataloged Parquet Dataset</label>
+              <select id="an-dataset"></select>
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="an-strategy">Strategy</label>
+                <select id="an-strategy">
+                  <option value="sma">SMA Threshold</option>
+                  <option value="momentum">Momentum</option>
+                  <option value="fixed_day">Fixed Day</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label for="an-cash">Starting Cash (₹)</label>
+                <input id="an-cash" type="number" step="100" value="15000" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="an-shares">Target Shares / Symbol</label>
+                <input id="an-shares" type="number" min="1" value="5" />
+              </div>
+              <div class="field-group">
+                <label for="an-window">Window / Lookback</label>
+                <input id="an-window" type="number" min="1" value="3" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="an-slippage">Slippage (bps)</label>
+                <input id="an-slippage" type="number" min="0" step="1" value="2" />
+              </div>
+              <div class="field-group">
+                <label for="an-seed">Bootstrap Seed</label>
+                <input id="an-seed" type="number" value="42" />
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field-group">
+                <label for="an-nboot">Bootstrap Draws</label>
+                <input id="an-nboot" type="number" min="100" max="5000" step="100" value="1000" />
+              </div>
+              <div class="field-group">
+                <label for="an-block">Block Size (days)</label>
+                <input id="an-block" type="number" min="1" max="30" value="3" />
+              </div>
+            </div>
+            <button id="run-analytics-btn" class="btn-primary">Run &amp; Log Experiment</button>
+            <p class="hint" id="an-note">Uses Circular Block Bootstrap (seed fixed) on Parquet data and persists full provenance to SQLite.</p>
+          </aside>
+
+          <div class="results-column">
+            <div id="an-alert" class="alert hidden"></div>
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <span class="kpi-label">Annualized Return</span>
+                <strong id="an-ann-ret" class="kpi-value">—</strong>
+                <span id="an-tot-ret" class="kpi-sub">Total: —</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Sharpe Ratio (Ann.)</span>
+                <strong id="an-sharpe" class="kpi-value">—</strong>
+                <span id="an-sharpe-ci" class="kpi-sub">95% CI: —</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Ann. Volatility</span>
+                <strong id="an-vol" class="kpi-value">—</strong>
+                <span id="an-turnover" class="kpi-sub">Turnover: —</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Win Rate / Fills</span>
+                <strong id="an-winrate" class="kpi-value">—</strong>
+                <span id="an-costs" class="kpi-sub">Fees + Slippage: —</span>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Tear Sheet (Equity, Drawdown &amp; Bootstrap Sharpe)</h2>
+                <span id="an-exp-badge" class="badge">Not Run</span>
+              </div>
+              <div id="an-figure-box" class="figure-box muted">Click "Run &amp; Log Experiment" to render Matplotlib tear sheet.</div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <h2>Experiment Registry (SQLite)</h2>
+                <span class="muted">Dataset Version · Config · Metrics · Sharpe CI</span>
+              </div>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Experiment ID</th>
+                      <th>Dataset</th>
+                      <th>Strategy</th>
+                      <th class="num">Final Equity</th>
+                      <th class="num">Sharpe (95% CI)</th>
+                      <th class="num">Max DD</th>
+                      <th class="num">Fees + Slip</th>
+                    </tr>
+                  </thead>
+                  <tbody id="experiments-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: DATA MANAGEMENT -->
+      <section id="tab-data" class="tab-panel">
+        <div class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Versioned Market Data Catalog (Parquet + CSV + SQLite)</h2>
+              <p class="muted">Raw files in <code>data/raw/</code> are preserved untouched; cleaned datasets are validated and versioned in <code>data/processed/</code>.</p>
+            </div>
+            <button id="refresh-catalog-btn" class="btn-primary" style="flex:0 0 auto;">Re-Validate &amp; Refresh Catalog</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Dataset ID</th>
+                  <th class="num">Version</th>
+                  <th>Symbols</th>
+                  <th>Date Range</th>
+                  <th class="num">Rows</th>
+                  <th>Missing Weekdays</th>
+                  <th>Parquet Artifact</th>
+                  <th>SHA-256 (Prefix)</th>
+                  <th>Retrieved UTC</th>
+                </tr>
+              </thead>
+              <tbody id="catalog-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: VALIDATION -->
       <section id="tab-validation" class="tab-panel">
         <div class="panel">
           <div class="panel-header">

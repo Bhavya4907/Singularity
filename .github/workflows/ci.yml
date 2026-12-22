@@ -22,13 +22,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev]"
 
-      - name: Build Week 1 C++ reference binary with CMake
+      - name: Build C++ backtester, exchange library, and GoogleTest suite
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DENABLE_GTEST=ON
           cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
 
-      - name: Run pytest regression, unit, and anti-look-ahead suite
+      - name: Run pytest regression, unit, exchange, and anti-look-ahead suite
         env:
           SINGULARITY_CPP_BIN: ${{ github.workspace }}/build/week1_backtest_cpp
+          SINGULARITY_GUIDE02_CPP_BIN: ${{ github.workspace }}/build/guide02_orderbook_cpp
         run: |
           pytest -v
