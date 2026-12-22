@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -114,7 +115,9 @@ void test_rejects_invalid_and_reused_ids() {
     } catch (const std::invalid_argument&) {
         threw = true;
     }
-    assert(threw);
+    if (!threw) {
+        throw std::runtime_error("submit_order accepted an invalid zero quantity");
+    }
     (void)run_lines;
 }
 
